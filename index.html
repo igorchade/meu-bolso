@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Meu Bolso — finanças pessoais</title>
+  <meta name="description" content="Controle de finanças pessoais: contas, cartões, orçamentos, metas e relatórios.">
+  <meta name="theme-color" content="#0f9d75">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Meu Bolso">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand"><img src="icon.svg" alt="" width="32" height="32"><span>Meu Bolso</span></div>
+      <nav id="sidenav" class="sidenav"></nav>
+      <button class="btn primary block" data-action="new-tx">+ Novo lançamento</button>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <h1 id="title">Início</h1>
+        <div id="monthnav" class="monthnav"></div>
+      </header>
+      <section id="view" class="view"></section>
+    </main>
+
+    <nav id="bottomnav" class="bottomnav"></nav>
+    <button class="fab" data-action="new-tx" aria-label="Novo lançamento">+</button>
+  </div>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="modal-title"></h2>
+        <button class="icon-btn" data-close aria-label="Fechar">×</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast"></div>
+</body>
+</html>
