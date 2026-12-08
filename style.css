@@ -239,3 +239,8 @@ input[type=color] { width: 48px; height: 40px; border: 1px solid var(--border); 
 .table th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
 .table td.num, .table th.num { text-align: right; white-space: nowrap; }
 .more-list a { display: flex; align-items: center; gap: 12px; padding: 14px 6px; border-bottom: 1px solid var(--border); text-decoration: none; color: var(--text); font-weight: 600; }
+
+.sync-badge { font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface-2); padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+.sync-badge:empty { display: none; }
+.sync-badge.shared { color: var(--income); background: color-mix(in srgb, var(--income) 14%, transparent); }
+.sync-badge.error { color: var(--expense); background: color-mix(in srgb, var(--expense) 14%, transparent); }

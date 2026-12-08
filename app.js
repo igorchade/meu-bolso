@@ -53,7 +53,7 @@ const EMOJIS = ['🍽️', '🛒', '🏠', '💡', '🚗', '🚌', '💊', '📚
 
 function defaults() {
   const c = (name, type, icon, color) => ({ id: uid(), name, type, icon, color });
-  return {
+  const d = {
     version: 1,
     accounts: [{ id: uid(), name: 'Carteira', type: 'Carteira', initial: 0, color: '#0f9d75' }],
     cards: [],
@@ -74,17 +74,139 @@ function defaults() {
     goals: [],
     settings: { theme: 'auto' },
   };
+  d.categories.forEach((x, i) => { x.ord = i + 1; });
+  return d;
 }
+function loadSettings() { try { return JSON.parse(localStorage.getItem(KEY + ':settings')) || null; } catch (e) { return null; } }
+function saveSettings() { try { localStorage.setItem(KEY + ':settings', JSON.stringify(S.settings)); } catch (e) {} }
 function load() {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) { const d = JSON.parse(raw); const base = defaults(); return { ...base, ...d, settings: { ...base.settings, ...(d.settings || {}) } }; }
-  } catch (e) { console.error(e); }
-  return defaults();
+  const base = defaults();
+  let d = null;
+  try { const raw = localStorage.getItem(KEY); if (raw) d = JSON.parse(raw); } catch (e) { console.error(e); }
+  const out = d ? { ...base, ...d } : base;
+  out.settings = { ...base.settings, ...(d?.settings || {}), ...(loadSettings() || {}) };
+  return out;
 }
 let S = load();
 function save() {
+  if (sync.mode === 'shared') return pushChanges();
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Não foi possível salvar: armazenamento cheio?'); }
+}
+
+// ---------- Sincronização (banco compartilhado quando o app roda dentro do Claude) ----------
+const COLS = ['accounts', 'cards', 'categories', 'transactions', 'recurrences', 'budgets', 'goals'];
+const sync = { mode: 'local', db: null, ready: false, last: {}, loaded: new Set(), fresh: new Set(), pendingLocal: null, state: '' };
+const clean = o => JSON.parse(JSON.stringify(o));
+function dbWrite(fn) {
+  Promise.resolve().then(fn).catch(err => {
+    console.error(err); setSync('error');
+    toast('Não foi possível salvar na nuvem. Verifique se você tem permissão para editar.');
+  });
+}
+function pushChanges() {
+  if (!sync.ready) return;
+  for (const col of COLS) {
+    const last = sync.last[col] || (sync.last[col] = new Map());
+    const seen = new Set();
+    for (const item of S[col]) {
+      seen.add(item.id);
+      const json = JSON.stringify(item);
+      if (last.get(item.id) !== json) { last.set(item.id, json); const data = clean(item); dbWrite(() => sync.db.doc(`${col}/${item.id}`).set(data)); }
+    }
+    for (const id of [...last.keys()]) if (!seen.has(id)) { last.delete(id); dbWrite(() => sync.db.doc(`${col}/${id}`).delete()); }
+  }
+}
+function sortCol(col, arr) {
+  if (col === 'transactions') return;
+  arr.sort((a, b) => (a.ord ?? 1e15) - (b.ord ?? 1e15) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+function applySnap(col, snap) {
+  const old = new Map(S[col].map(o => [o.id, o]));
+  const last = new Map(), arr = [];
+  for (const d of snap.docs) {
+    const fresh = clean({ ...d.data(), id: d.data().id || d.id });
+    let o = old.get(fresh.id);
+    if (o) { for (const k of Object.keys(o)) delete o[k]; Object.assign(o, fresh); } else o = fresh;
+    arr.push(o); last.set(o.id, JSON.stringify(o));
+  }
+  sortCol(col, arr);
+  S[col] = arr; sync.last[col] = last; sync.loaded.add(col);
+  if (!snap.metadata || !snap.metadata.fromCache) sync.fresh.add(col);
+}
+let renderTimer;
+function scheduleRender() {
+  clearTimeout(renderTimer);
+  renderTimer = setTimeout(() => {
+    const a = document.activeElement;
+    if (a && a.closest && a.closest('#view') && a.matches('input,textarea')) return scheduleRender();
+    render();
+  }, 80);
+}
+const SYNC_LABEL = {
+  local: '📱 Salvo só neste aparelho', connecting: '⏳ Conectando…', loading: '⏳ Carregando dados…',
+  shared: '☁️ Sincronizado', slow: '⏳ Demorando para carregar…', error: '⚠️ Erro ao sincronizar',
+};
+function setSync(state) {
+  sync.state = state;
+  const el = document.getElementById('sync');
+  if (el) { el.textContent = SYNC_LABEL[state] || ''; el.className = 'sync-badge ' + state; }
+}
+async function initShared() {
+  for (let i = 0; i < 30 && !(window.claude && window.claude.use); i++) await new Promise(r => setTimeout(r, 100));
+  if (!(window.claude && window.claude.use)) return setSync('local');
+  setSync('connecting');
+  let db = null;
+  try { db = await window.claude.use('db'); } catch (e) { console.error(e); }
+  if (!db) return setSync('local');
+  sync.db = db; sync.mode = 'shared';
+  for (const c of COLS) S[c] = [];
+  setSync('loading'); render();
+  const timer = setTimeout(() => { if (!sync.ready) setSync('slow'); }, 10000);
+  for (const col of COLS) {
+    db.collection(col).onSnapshot(snap => {
+      applySnap(col, snap);
+      if (!sync.ready && sync.loaded.size === COLS.length) { sync.ready = true; clearTimeout(timer); setSync('shared'); checkMigration(); }
+      scheduleRender();
+    }, err => { console.error(err); clearTimeout(timer); setSync('error'); });
+  }
+}
+// Dados que ficaram salvos só neste aparelho (antes da sincronização)
+function localData() { try { const raw = localStorage.getItem(KEY); return raw ? JSON.parse(raw) : null; } catch (e) { return null; } }
+function migratedFlag() { try { return localStorage.getItem(KEY + ':enviado') === '1'; } catch (e) { return false; } }
+function setMigratedFlag() { try { localStorage.setItem(KEY + ':enviado', '1'); } catch (e) {} }
+function checkMigration() {
+  const L = localData();
+  const has = L && ((L.transactions || []).length || (L.cards || []).length || (L.goals || []).length || (L.budgets || []).length || (L.accounts || []).some(a => a.initial));
+  sync.pendingLocal = !migratedFlag() && has ? L : null;
+}
+function mergeLocal(L) {
+  const norm = x => String(x || '').trim().toLowerCase();
+  const catMap = {}, accMap = {}, cardMap = {};
+  for (const c of L.categories || []) {
+    const m = S.categories.find(x => x.type === c.type && norm(x.name) === norm(c.name));
+    if (m) catMap[c.id] = m.id; else { S.categories.push({ ...c }); catMap[c.id] = c.id; }
+  }
+  for (const a of L.accounts || []) {
+    const m = S.accounts.find(x => norm(x.name) === norm(a.name));
+    if (m) { accMap[a.id] = m.id; if (!m.initial && a.initial) m.initial = a.initial; } else { S.accounts.push({ ...a }); accMap[a.id] = a.id; }
+  }
+  for (const c of L.cards || []) {
+    const m = S.cards.find(x => norm(x.name) === norm(c.name));
+    if (m) cardMap[c.id] = m.id; else { S.cards.push({ ...c, accountId: accMap[c.accountId] ?? c.accountId }); cardMap[c.id] = c.id; }
+  }
+  const fix = o => ({ ...o,
+    categoryId: o.categoryId ? (catMap[o.categoryId] ?? o.categoryId) : o.categoryId,
+    accountId: o.accountId ? (accMap[o.accountId] ?? o.accountId) : o.accountId,
+    toAccountId: o.toAccountId ? (accMap[o.toAccountId] ?? o.toAccountId) : o.toAccountId,
+    cardId: o.cardId ? (cardMap[o.cardId] ?? o.cardId) : o.cardId });
+  const ids = new Set(S.transactions.map(t => t.id));
+  let n = 0;
+  for (const t of L.transactions || []) if (!ids.has(t.id)) { S.transactions.push(fix(t)); n++; }
+  for (const r of L.recurrences || []) if (!S.recurrences.some(x => x.id === r.id)) S.recurrences.push({ ...r, template: fix(r.template || {}) });
+  for (const b of L.budgets || []) { const cid = catMap[b.categoryId] ?? b.categoryId; if (!S.budgets.some(x => x.categoryId === cid)) S.budgets.push({ ...b, categoryId: cid }); }
+  for (const g of L.goals || []) if (!S.goals.some(x => x.id === g.id)) S.goals.push({ ...g });
+  save();
+  return n;
 }
 
 const accById = id => S.accounts.find(a => a.id === id);
@@ -181,6 +303,7 @@ function makeTx(base, date) {
 }
 // Gera lançamentos fixos (recorrentes) até 12 meses à frente
 function ensureRecurring() {
+  if (sync.mode === 'shared' && (!sync.ready || sync.fresh.size < COLS.length)) return;
   const horizon = [addMonthsKey(monthOf(today()), 12), addMonthsKey(ui.month, 1)].sort().pop();
   let changed = false;
   for (const r of S.recurrences) {
@@ -188,7 +311,8 @@ function ensureRecurring() {
     while (true) {
       const next = addMonthsDate(r.startDate, r.count, r.day);
       if (monthOf(next) > horizon) break;
-      S.transactions.push(makeTx({ ...r.template, paid: false, groupId: r.id, recurring: true }, next));
+      const id = `${r.id}-${r.count}`;
+      if (!S.transactions.some(t => t.id === id)) S.transactions.push(makeTx({ ...r.template, id, paid: false, groupId: r.id, recurring: true }, next));
       r.count++; changed = true;
     }
   }
@@ -248,7 +372,11 @@ function render() {
   $('#title').textContent = ROUTES[r].label;
   renderNav();
   renderMonthNav(ROUTES[r].month);
-  $('#view').innerHTML = VIEWS[r]();
+  if (sync.mode === 'shared' && !sync.ready) {
+    $('#view').innerHTML = `<div class="card">${empty('☁️', sync.state === 'error' ? 'Não foi possível carregar os dados compartilhados. Verifique se você entrou na sua conta do Claude e se o app foi compartilhado com você.' : 'Carregando os dados compartilhados…')}</div>`;
+    return;
+  }
+  $('#view').innerHTML = (r === 'dashboard' ? migrationBanner() : '') + VIEWS[r]();
   AFTER[r]?.();
 }
 
@@ -292,6 +420,15 @@ function catOptions(type, selected) {
 }
 function accOptions(selected, includeArchived = false) {
   return S.accounts.filter(a => includeArchived || !a.archived || a.id === selected).map(a => `<option value="${a.id}" ${a.id === selected ? 'selected' : ''}>${esc(a.name)}</option>`).join('');
+}
+
+function migrationBanner() {
+  const L = sync.pendingLocal; if (!L) return '';
+  const n = (L.transactions || []).length;
+  return `<div class="card" style="margin-bottom:14px;border-color:var(--primary)">
+    <h3>📲 Dados salvos só neste aparelho</h3>
+    <p class="small" style="margin-top:0">Antes da sincronização, este aparelho guardou ${n} lançamento(s)${(L.cards || []).length ? `, ${L.cards.length} cartão(ões)` : ''}${(L.goals || []).length ? `, ${L.goals.length} meta(s)` : ''}. Quer enviar para os dados compartilhados, para todo mundo ver?</p>
+    <div class="actions" style="justify-content:flex-start"><button class="btn primary" data-action="migrate">Enviar para os dados compartilhados</button><button class="btn" data-action="migrate-dismiss">Agora não</button></div></div>`;
 }
 
 // ---------- Telas ----------
@@ -541,7 +678,7 @@ VIEWS.ajustes = () => `
       <div class="field"><label>Tema</label><select id="s-theme">${[['auto', 'Automático (do sistema)'], ['light', 'Claro'], ['dark', 'Escuro']].map(([v, l]) => `<option value="${v}" ${S.settings.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     </div>
     <div class="card"><h3>Backup dos dados</h3>
-      <p class="small muted" style="margin-top:0">Seus dados ficam guardados só neste navegador. Faça backup com frequência e use o arquivo para levar os dados para outro aparelho.</p>
+      <p class="small muted" style="margin-top:0">${sync.mode === 'shared' ? 'Seus dados estão sincronizados: todo mundo com quem o app foi compartilhado vê e edita as mesmas informações. Um backup de vez em quando não faz mal.' : 'Seus dados ficam guardados só neste navegador. Faça backup com frequência e use o arquivo para levar os dados para outro aparelho.'}</p>
       <div class="actions" style="justify-content:flex-start">
         <button class="btn" data-action="export-json">⬇️ Exportar backup</button>
         <label class="btn">⬆️ Importar backup<input type="file" id="import-file" accept=".json,application/json" hidden></label>
@@ -558,7 +695,7 @@ VIEWS.ajustes = () => `
   <p class="small muted mt">Meu Bolso · app de código aberto, funciona offline e pode ser instalado na tela inicial do celular.</p>`;
 const catItem = c => `<div class="item clickable" data-action="edit-category" data-id="${c.id}"><div class="ico" style="background:${c.color}22">${c.icon}</div><div class="grow title">${esc(c.name)}</div><span class="dot" style="width:12px;height:12px;border-radius:50%;background:${c.color}"></span></div>`;
 AFTER.ajustes = () => {
-  $('#s-theme').addEventListener('change', e => { S.settings.theme = e.target.value; save(); applyTheme(); render(); });
+  $('#s-theme').addEventListener('change', e => { S.settings.theme = e.target.value; saveSettings(); applyTheme(); render(); });
   $('#import-file').addEventListener('change', importJSON);
 };
 
@@ -678,7 +815,7 @@ function txForm(opts = {}) {
       const r = { id: uid(), template: { ...base, amount, paid: undefined }, startDate: date, day: Number(date.slice(8)), count: 1, active: true };
       delete r.template.paid;
       S.recurrences.push(r);
-      S.transactions.push(makeTx({ ...base, amount, groupId: r.id, recurring: true, created: now }, date));
+      S.transactions.push(makeTx({ ...base, id: `${r.id}-0`, amount, groupId: r.id, recurring: true, created: now }, date));
       ensureRecurring();
     } else if (repeat === 'inst') {
       const n = Math.min(Math.max(parseInt($('#tx-n').value, 10) || 2, 2), 72);
@@ -902,7 +1039,13 @@ function download(name, content, mime) {
   openModal('Exportar', `<p class="small muted" style="margin-top:0">Baixe o arquivo <b>${esc(name)}</b> ou copie o conteúdo e cole num arquivo de texto.</p>
     <textarea id="exp-text" rows="8" readonly style="font-family:ui-monospace,monospace;font-size:12px">${esc(content)}</textarea>
     <div class="actions"><button type="button" class="btn" id="exp-copy">Copiar</button><button type="button" class="btn primary" id="exp-dl">Baixar arquivo</button></div>`);
-  $('#exp-dl').addEventListener('click', () => {
+  $('#exp-dl').addEventListener('click', async () => {
+    const dl = window.claude && window.claude.use ? await window.claude.use('downloads').catch(() => null) : null;
+    if (dl) {
+      try { await dl.save({ filename: name, data: content }); toast('Arquivo salvo.'); }
+      catch (err) { toast(err && err.code === 'declined' ? 'Download cancelado.' : 'Não deu para baixar aqui: use Copiar.'); }
+      return;
+    }
     try {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([content], { type: mime }));
@@ -933,11 +1076,15 @@ function importJSON(e) {
     try {
       const d = JSON.parse(reader.result);
       if (!Array.isArray(d.accounts) || !Array.isArray(d.transactions) || !Array.isArray(d.categories)) throw new Error('formato');
-      const ok = await ask('Importar backup', `O arquivo tem ${d.transactions.length} lançamento(s) e ${d.accounts.length} conta(s). Os dados atuais deste aparelho serão substituídos.`, [{ label: 'Cancelar', value: false }, { label: 'Substituir dados', value: true, cls: 'danger solid' }]);
-      if (!ok) return;
-      const base = defaults();
-      S = { ...base, ...d, settings: { ...base.settings, ...(d.settings || {}) } };
-      save(); applyTheme(); render(); toast('Backup importado.');
+      const msg = `O arquivo tem ${d.transactions.length} lançamento(s) e ${d.accounts.length} conta(s).`;
+      const choice = sync.mode === 'shared'
+        ? await ask('Importar backup', msg + ' <b>Juntar</b> soma esses dados aos que já estão no app (contas e categorias com o mesmo nome são unidas). <b>Substituir</b> apaga os dados compartilhados atuais para todo mundo.', [{ label: 'Cancelar', value: null }, { label: 'Substituir tudo', value: 'replace', cls: 'danger' }, { label: 'Juntar', value: 'merge', cls: 'primary' }])
+        : await ask('Importar backup', msg + ' Os dados atuais deste aparelho serão substituídos.', [{ label: 'Cancelar', value: null }, { label: 'Substituir dados', value: 'replace', cls: 'danger solid' }]);
+      if (!choice) return;
+      if (choice === 'merge') { const n = mergeLocal(d); render(); return toast(`${n} lançamento(s) importados.`); }
+      const base = defaults(), st = S.settings;
+      S = { ...base, ...d, settings: st };
+      save(); render(); toast('Backup importado.');
     } catch (err) { toast('Arquivo inválido.'); }
   };
   reader.readAsText(file);
@@ -980,11 +1127,20 @@ document.addEventListener('click', async e => {
     case 'goal-move': return goalMoveForm(goalById(id), +el.dataset.dir);
     case 'new-category': return categoryForm(null, el.dataset.type);
     case 'edit-category': return categoryForm(catById(id));
+    case 'migrate': {
+      const L = sync.pendingLocal; if (!L) return;
+      const n = mergeLocal(L); setMigratedFlag(); sync.pendingLocal = null; render();
+      return toast(`${n} lançamento(s) enviados para os dados compartilhados.`);
+    }
+    case 'migrate-dismiss':
+      if (await ask('Não enviar agora?', 'Os dados continuam guardados neste aparelho. Você pode exportar um backup em Ajustes se quiser.', [{ label: 'Voltar', value: false }, { label: 'Não enviar', value: true, cls: 'danger' }])) { setMigratedFlag(); sync.pendingLocal = null; render(); }
+      return;
     case 'export-json': return exportJSON();
     case 'export-csv': return exportCSV();
     case 'reset-all':
-      if (await confirmDel('Apagar todos os dados', 'Isso apaga contas, lançamentos, cartões, orçamentos e metas deste aparelho. Exporte um backup antes se quiser guardar.')) {
-        try { localStorage.removeItem(KEY); } catch (_) {} S = defaults(); save(); render(); toast('Dados apagados.');
+      if (await confirmDel('Apagar todos os dados', sync.mode === 'shared' ? 'Isso apaga contas, lançamentos, cartões, orçamentos e metas <b>para todo mundo que usa o app compartilhado</b>. Exporte um backup antes se quiser guardar.' : 'Isso apaga contas, lançamentos, cartões, orçamentos e metas deste aparelho. Exporte um backup antes se quiser guardar.')) {
+        if (sync.mode !== 'shared') { try { localStorage.removeItem(KEY); } catch (_) {} }
+        const st = S.settings; S = defaults(); S.settings = st; save(); render(); toast('Dados apagados.');
       }
   }
 });
@@ -993,7 +1149,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'n' && !e.ctrlKey && !e.metaKey && $('#modal').classList.contains('hidden') && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) { e.preventDefault(); txForm(); }
 });
 window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
-window.addEventListener('storage', e => { if (e.key === KEY) { S = load(); render(); } });
+window.addEventListener('storage', e => { if (e.key === KEY && sync.mode === 'local') { S = load(); render(); } });
 
 function applyTheme() {
   const t = S.settings.theme;
@@ -1003,6 +1159,7 @@ try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () =
 
 applyTheme();
 render();
+initShared();
 // Chart.js carrega com "defer" junto; se chegar depois, redesenha os gráficos
 if (!window.Chart) window.addEventListener('load', () => { if (window.Chart) render(); });
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
