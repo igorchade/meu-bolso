@@ -93,9 +93,20 @@ function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Não foi possível salvar: armazenamento cheio?'); }
 }
 
-// ---------- Sincronização (banco compartilhado quando o app roda dentro do Claude) ----------
+// ---------- Sincronização ----------
+// No GitHub Pages: Firebase (login Google). Dentro do Claude: banco compartilhado do próprio Claude.
+const FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyA1KtQ2O7abV5Q47Qp1QtPrASL4CbhT5lg',
+  authDomain: 'meu-bolso-igorchade.firebaseapp.com',
+  projectId: 'meu-bolso-igorchade',
+  storageBucket: 'meu-bolso-igorchade.firebasestorage.app',
+  messagingSenderId: '608633604779',
+  appId: '1:608633604779:web:79464a145fcc0974d345ee',
+};
+// Quem pode usar (a proteção de verdade está nas regras do Firestore)
+const ALLOWED_EMAILS = ['igorochadomingues@gmail.com', 'angelicareisdapaixao505@gmail.com'];
 const COLS = ['accounts', 'cards', 'categories', 'transactions', 'recurrences', 'budgets', 'goals'];
-const sync = { mode: 'local', db: null, ready: false, last: {}, loaded: new Set(), fresh: new Set(), pendingLocal: null, state: '' };
+const sync = { mode: 'local', db: null, ready: false, last: {}, loaded: new Set(), fresh: new Set(), pendingLocal: null, state: '', gate: null, user: null, backend: null };
 const clean = o => JSON.parse(JSON.stringify(o));
 function dbWrite(fn) {
   Promise.resolve().then(fn).catch(err => {
@@ -152,12 +163,50 @@ function setSync(state) {
   if (el) { el.textContent = SYNC_LABEL[state] || ''; el.className = 'sync-badge ' + state; }
 }
 async function initShared() {
+  if (window.firebase && FIREBASE_CONFIG.apiKey) return initFirebase();
   for (let i = 0; i < 30 && !(window.claude && window.claude.use); i++) await new Promise(r => setTimeout(r, 100));
   if (!(window.claude && window.claude.use)) return setSync('local');
   setSync('connecting');
   let db = null;
   try { db = await window.claude.use('db'); } catch (e) { console.error(e); }
   if (!db) return setSync('local');
+  sync.backend = 'claude';
+  startShared(db);
+}
+const localOnly = () => { try { return localStorage.getItem(KEY + ':local') === '1'; } catch (e) { return false; } };
+function initFirebase() {
+  sync.backend = 'firebase';
+  firebase.initializeApp(FIREBASE_CONFIG);
+  const fdb = firebase.firestore();
+  fdb.enablePersistence({ synchronizeTabs: true }).catch(() => {});
+  const base = fdb.collection('casa').doc('principal');
+  const adapter = {
+    collection: c => ({ onSnapshot: (next, err) => base.collection(c).onSnapshot(next, err) }),
+    doc: p => { const [c, id] = p.split('/'); return base.collection(c).doc(id); },
+  };
+  setSync('connecting');
+  firebase.auth().onAuthStateChanged(user => {
+    sync.user = user;
+    if (!user) {
+      if (sync.mode === 'shared') return location.reload();
+      if (localOnly()) { sync.gate = null; setSync('local'); return render(); }
+      sync.gate = 'login'; setSync(''); return render();
+    }
+    if (!ALLOWED_EMAILS.includes(String(user.email || '').toLowerCase())) { sync.gate = 'denied'; setSync(''); return render(); }
+    sync.gate = null;
+    if (sync.mode !== 'shared') startShared(adapter);
+  });
+}
+async function login() {
+  const provider = new firebase.auth.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try { await firebase.auth().signInWithPopup(provider); }
+  catch (e) {
+    if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment', 'auth/cancelled-popup-request'].includes(e.code)) return firebase.auth().signInWithRedirect(provider);
+    if (e.code !== 'auth/popup-closed-by-user') toast('Não foi possível entrar: ' + (e.message || e.code));
+  }
+}
+function startShared(db) {
   sync.db = db; sync.mode = 'shared';
   for (const c of COLS) S[c] = [];
   setSync('loading'); render();
@@ -372,6 +421,18 @@ function render() {
   $('#title').textContent = ROUTES[r].label;
   renderNav();
   renderMonthNav(ROUTES[r].month);
+  if (sync.gate === 'login') {
+    $('#view').innerHTML = `<div class="card" style="max-width:480px;margin:20px auto;text-align:center">
+      <div class="empty"><span class="big">☁️</span><b>Entre para ver as contas da casa</b><br><span class="small">Com a sua conta Google, os dados ficam sincronizados em todos os aparelhos.</span></div>
+      <button class="btn primary block" data-action="login">Entrar com Google</button>
+      <p class="small muted">Ou <a href="#" data-action="local-only">usar só neste aparelho, sem sincronizar</a>.</p></div>`;
+    return;
+  }
+  if (sync.gate === 'denied') {
+    $('#view').innerHTML = `<div class="card" style="max-width:480px;margin:20px auto;text-align:center">${empty('🔒', `A conta <b>${esc(sync.user?.email || '')}</b> não tem acesso a estes dados.`)}
+      <button class="btn block" data-action="logout">Entrar com outra conta</button></div>`;
+    return;
+  }
   if (sync.mode === 'shared' && !sync.ready) {
     $('#view').innerHTML = `<div class="card">${empty('☁️', sync.state === 'error' ? 'Não foi possível carregar os dados compartilhados. Verifique se você entrou na sua conta do Claude e se o app foi compartilhado com você.' : 'Carregando os dados compartilhados…')}</div>`;
     return;
@@ -677,6 +738,9 @@ VIEWS.ajustes = () => `
     <div class="card"><h3>Aparência</h3>
       <div class="field"><label>Tema</label><select id="s-theme">${[['auto', 'Automático (do sistema)'], ['light', 'Claro'], ['dark', 'Escuro']].map(([v, l]) => `<option value="${v}" ${S.settings.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     </div>
+    ${sync.backend === 'firebase' ? `<div class="card"><h3>Conta e sincronização</h3>
+      ${sync.user ? `<p class="small" style="margin-top:0">Conectado como <b>${esc(sync.user.email)}</b>. Tudo o que você lança aparece nos aparelhos de quem tem acesso.</p><button class="btn" data-action="logout">Sair</button>`
+      : `<p class="small" style="margin-top:0">Você está usando o app só neste aparelho. Entre com sua conta Google para sincronizar.</p><button class="btn primary" data-action="go-login">Entrar com Google</button>`}</div>` : ''}
     <div class="card"><h3>Backup dos dados</h3>
       <p class="small muted" style="margin-top:0">${sync.mode === 'shared' ? 'Seus dados estão sincronizados: todo mundo com quem o app foi compartilhado vê e edita as mesmas informações. Um backup de vez em quando não faz mal.' : 'Seus dados ficam guardados só neste navegador. Faça backup com frequência e use o arquivo para levar os dados para outro aparelho.'}</p>
       <div class="actions" style="justify-content:flex-start">
@@ -1127,6 +1191,17 @@ document.addEventListener('click', async e => {
     case 'goal-move': return goalMoveForm(goalById(id), +el.dataset.dir);
     case 'new-category': return categoryForm(null, el.dataset.type);
     case 'edit-category': return categoryForm(catById(id));
+    case 'login': return login();
+    case 'logout':
+      if (sync.mode === 'shared' && !(await ask('Sair', 'Sair da sua conta neste aparelho?', [{ label: 'Cancelar', value: false }, { label: 'Sair', value: true, cls: 'danger' }]))) return;
+      return firebase.auth().signOut().then(() => location.reload());
+    case 'local-only':
+      e.preventDefault();
+      try { localStorage.setItem(KEY + ':local', '1'); } catch (_) {}
+      sync.gate = null; setSync('local'); return render();
+    case 'go-login':
+      try { localStorage.removeItem(KEY + ':local'); } catch (_) {}
+      sync.gate = 'login'; return render();
     case 'migrate': {
       const L = sync.pendingLocal; if (!L) return;
       const n = mergeLocal(L); setMigratedFlag(); sync.pendingLocal = null; render();

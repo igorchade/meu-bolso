@@ -29,10 +29,11 @@ App de finanças pessoais que roda direto no navegador, sem servidor e sem cadas
 
 ## Onde ficam os dados
 
-Tudo fica salvo **só no navegador do aparelho** (localStorage). Nada é enviado para servidor nenhum. Por isso:
+O app sincroniza pelo **Firebase**, no plano gratuito do Google. Quem entra com uma conta Google autorizada vê e edita os mesmos dados no celular e no computador, em tempo real. Ele também continua funcionando sem internet e sincroniza quando a conexão volta.
 
-- Os dados do celular e os do computador são separados. Para passar de um para o outro, use **Ajustes → Exportar backup** num aparelho e **Importar backup** no outro.
-- Limpar os dados do navegador apaga as informações do app, então faça backup de vez em quando.
+- As contas autorizadas ficam em `ALLOWED_EMAILS`, no `app.js`, e nas **regras do Firestore**. A proteção de verdade está nas regras: só esses e-mails leem e escrevem.
+- Para incluir alguém, coloque o e-mail nos dois lugares: no `app.js` e nas regras, em Firebase → Firestore → Regras.
+- Na tela de login também existe a opção **usar só neste aparelho**. Nesse modo os dados ficam no navegador e não sincronizam.
 
 ## Publicar no GitHub Pages
 
