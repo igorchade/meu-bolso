@@ -221,16 +221,16 @@ const ROUTES = {
   mais: { label: 'Mais', icon: '☰', hidden: true },
 };
 const BOTTOM = ['dashboard', 'lancamentos', 'cartoes', 'relatorios', 'mais'];
-const route = () => { const r = location.hash.replace('#/', ''); return ROUTES[r] ? r : 'dashboard'; };
+const route = () => { const r = location.hash.replace(/^#\/?/, ''); return ROUTES[r] ? r : 'dashboard'; };
 
 function renderNav() {
   const r = route();
   $('#sidenav').innerHTML = Object.entries(ROUTES).filter(([, v]) => !v.hidden)
-    .map(([k, v]) => `<a href="#/${k}" class="${k === r ? 'active' : ''}"><span class="nav-ico">${v.icon}</span>${v.label}</a>`).join('');
+    .map(([k, v]) => `<a href="#${k}" class="${k === r ? 'active' : ''}"><span class="nav-ico">${v.icon}</span>${v.label}</a>`).join('');
   const inMore = ['contas', 'orcamentos', 'metas', 'ajustes', 'mais'].includes(r);
   $('#bottomnav').innerHTML = BOTTOM.map(k => {
     const v = ROUTES[k]; const on = k === r || (k === 'mais' && inMore);
-    return `<a href="#/${k}" class="${on ? 'active' : ''}"><span class="nav-ico">${v.icon}</span>${v.label}</a>`;
+    return `<a href="#${k}" class="${on ? 'active' : ''}"><span class="nav-ico">${v.icon}</span>${v.label}</a>`;
   }).join('');
 }
 function renderMonthNav(show) {
@@ -326,17 +326,17 @@ VIEWS.dashboard = () => {
       </div>
     </div>
     <div class="card">
-      <h3>Despesas por categoria <a class="link" href="#/relatorios">Relatórios</a></h3>
+      <h3>Despesas por categoria <a class="link" href="#relatorios">Relatórios</a></h3>
       ${cats.length ? `<div class="chart-box"><canvas id="ch-cat"></canvas></div>
         <div class="legend">${cats.slice(0, 5).map(c => `<div class="row"><span class="dot" style="background:${c.color}"></span><span class="grow">${c.icon} ${esc(c.name)}</span><b>${money(c.total)}</b><span class="muted small">${Math.round(c.total / st.expense * 100)}%</span></div>`).join('')}</div>`
       : empty('🍩', 'Sem despesas neste mês.')}
     </div>
     <div class="card">
-      <h3>Contas <a class="link" href="#/contas">Ver todas</a></h3>
+      <h3>Contas <a class="link" href="#contas">Ver todas</a></h3>
       <div class="list">${activeAccounts().map(a => `<div class="item"><div class="ico" style="background:${a.color}33">🏦</div><div class="grow"><div class="title">${esc(a.name)}</div><div class="sub">${esc(a.type)}</div></div><div class="amount ${accountBalance(a.id, today()) < 0 ? 'neg' : ''}">${money(accountBalance(a.id, today()))}</div></div>`).join('')}</div>
     </div>
     <div class="card">
-      <h3>Cartões de crédito <a class="link" href="#/cartoes">Ver faturas</a></h3>
+      <h3>Cartões de crédito <a class="link" href="#cartoes">Ver faturas</a></h3>
       ${S.cards.length ? `<div class="list">${S.cards.map(c => {
         const inv = invoiceInfo(c, ui.month); const used = cardUsed(c);
         return `<div class="item clickable" data-goto-card="${c.id}"><div class="ico" style="background:${c.color}33">💳</div>
@@ -345,14 +345,14 @@ VIEWS.dashboard = () => {
       }).join('')}</div>` : empty('💳', 'Nenhum cartão cadastrado.', '<button class="btn" data-action="new-card">Adicionar cartão</button>')}
     </div>
     <div class="card">
-      <h3>Orçamentos do mês <a class="link" href="#/orcamentos">Gerenciar</a></h3>
+      <h3>Orçamentos do mês <a class="link" href="#orcamentos">Gerenciar</a></h3>
       ${budgets.length ? budgets.map(({ b, c, spent }) => `<div class="mt"><div class="row between small"><span>${c.icon} ${esc(c.name)}</span><span><b>${money(spent)}</b> <span class="muted">de ${money(b.amount)}</span></span></div>${progressBar(spent, b.amount)}</div>`).join('')
-      : empty('🎯', 'Defina limites de gastos por categoria.', '<a class="btn" href="#/orcamentos">Criar orçamento</a>')}
+      : empty('🎯', 'Defina limites de gastos por categoria.', '<a class="btn" href="#orcamentos">Criar orçamento</a>')}
     </div>
     <div class="card">
-      <h3>Metas <a class="link" href="#/metas">Ver metas</a></h3>
+      <h3>Metas <a class="link" href="#metas">Ver metas</a></h3>
       ${S.goals.length ? S.goals.slice(0, 4).map(g => `<div class="mt"><div class="row between small"><span>${g.icon || '🏆'} ${esc(g.name)}</span><span><b>${money(g.saved)}</b> <span class="muted">de ${money(g.target)}</span></span></div><div class="progress"><span style="width:${g.target > 0 ? Math.min(g.saved / g.target * 100, 100) : 0}%;background:${g.color}"></span></div></div>`).join('')
-      : empty('🏆', 'Crie metas para guardar dinheiro.', '<a class="btn" href="#/metas">Criar meta</a>')}
+      : empty('🏆', 'Crie metas para guardar dinheiro.', '<a class="btn" href="#metas">Criar meta</a>')}
     </div>
   </div>`;
 };
@@ -563,7 +563,7 @@ AFTER.ajustes = () => {
 };
 
 VIEWS.mais = () => `<div class="card more-list">
-  ${['contas', 'orcamentos', 'metas', 'ajustes'].map(k => `<a href="#/${k}"><span class="nav-ico">${ROUTES[k].icon}</span>${ROUTES[k].label}<span class="grow"></span>›</a>`).join('')}
+  ${['contas', 'orcamentos', 'metas', 'ajustes'].map(k => `<a href="#${k}"><span class="nav-ico">${ROUTES[k].icon}</span>${ROUTES[k].label}<span class="grow"></span>›</a>`).join('')}
 </div>`;
 
 // ---------- Modal, toast, confirmação ----------
@@ -897,12 +897,25 @@ function categoryForm(c, type) {
 
 // ---------- Backup ----------
 function download(name, content, mime) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([content], { type: mime }));
-  a.download = name; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  // Abre uma janela com o conteúdo: dá para baixar o arquivo ou copiar o texto
+  // (em alguns lugares, como dentro do Claude, downloads são bloqueados e só a cópia funciona)
+  openModal('Exportar', `<p class="small muted" style="margin-top:0">Baixe o arquivo <b>${esc(name)}</b> ou copie o conteúdo e cole num arquivo de texto.</p>
+    <textarea id="exp-text" rows="8" readonly style="font-family:ui-monospace,monospace;font-size:12px">${esc(content)}</textarea>
+    <div class="actions"><button type="button" class="btn" id="exp-copy">Copiar</button><button type="button" class="btn primary" id="exp-dl">Baixar arquivo</button></div>`);
+  $('#exp-dl').addEventListener('click', () => {
+    try {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([content], { type: mime }));
+      a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (e) { toast('Download bloqueado aqui: use Copiar.'); }
+  });
+  $('#exp-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(content); toast('Copiado!'); }
+    catch (e) { const t = $('#exp-text'); t.select(); toast('Selecionado: use Ctrl+C para copiar.'); }
+  });
 }
-function exportJSON() { download(`meu-bolso-backup-${today()}.json`, JSON.stringify(S, null, 2), 'application/json'); toast('Backup exportado.'); }
+function exportJSON() { download(`meu-bolso-backup-${today()}.json`, JSON.stringify(S, null, 2), 'application/json'); }
 function exportCSV() {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const tipos = { income: 'Receita', expense: 'Despesa', transfer: 'Transferência', payment: 'Pagamento de fatura' };
@@ -912,7 +925,6 @@ function exportCSV() {
     lines.push([fmtDate(t.date), tipos[t.type], t.desc, catById(t.categoryId)?.name, accById(t.accountId)?.name, cardById(t.cardId)?.name, String(signed).replace('.', ','), t.paid ? 'Pago' : 'Pendente', t.notes].map(q).join(';'));
   }
   download(`meu-bolso-lancamentos-${today()}.csv`, '﻿' + lines.join('\r\n'), 'text/csv;charset=utf-8');
-  toast('CSV exportado.');
 }
 function importJSON(e) {
   const file = e.target.files[0]; if (!file) return;
@@ -950,7 +962,7 @@ document.addEventListener('click', async e => {
     return t.type === 'payment' ? editPayment(t) : txForm({ tx: t });
   }
   if (el.dataset.cardTab) { ui.cardId = el.dataset.cardTab; return render(); }
-  if (el.dataset.gotoCard) { ui.cardId = el.dataset.gotoCard; location.hash = '#/cartoes'; return; }
+  if (el.dataset.gotoCard) { ui.cardId = el.dataset.gotoCard; location.hash = '#cartoes'; return; }
   if (el.dataset.report) { ui.reportType = el.dataset.report; return render(); }
   const id = el.dataset.id;
   switch (el.dataset.action) {
@@ -972,7 +984,7 @@ document.addEventListener('click', async e => {
     case 'export-csv': return exportCSV();
     case 'reset-all':
       if (await confirmDel('Apagar todos os dados', 'Isso apaga contas, lançamentos, cartões, orçamentos e metas deste aparelho. Exporte um backup antes se quiser guardar.')) {
-        localStorage.removeItem(KEY); S = defaults(); save(); render(); toast('Dados apagados.');
+        try { localStorage.removeItem(KEY); } catch (_) {} S = defaults(); save(); render(); toast('Dados apagados.');
       }
   }
 });
@@ -987,7 +999,7 @@ function applyTheme() {
   const t = S.settings.theme;
   if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
 }
-matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => render());
+try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => render()); } catch (e) {}
 
 applyTheme();
 render();
